@@ -38,13 +38,21 @@ async function ensureIndexes(col) {
   indexesReady = true;
 }
 
-async function withPixels(c, fn, { indexes = true } = {}) {
+let replyIndexesReady = false;
+async function ensureReplyIndexes(col) {
+  if (replyIndexesReady) return;
+  await col.createIndex({ parent_id: 1 });
+  await col.createIndex({ createdAt: -1 });
+  replyIndexesReady = true;
+}
+
+async function withPixels(c, fn, { indexes = true, collection = 'pixels' } = {}) {
   if (!c.env.MONGODB_URI) throw new Error('MONGODB_URI is not set');
   const client = new MongoClient(c.env.MONGODB_URI, { maxPoolSize: 1, serverSelectionTimeoutMS: 8000 });
   try {
     await client.connect();
-    const col = client.db().collection('pixels');
-    if (indexes) await ensureIndexes(col);
+    const col = client.db().collection(collection);
+    if (indexes) await (collection === 'replies' ? ensureReplyIndexes(col) : ensureIndexes(col));
     return await fn(col);
   } finally {
     c.executionCtx.waitUntil(client.close().catch(() => {}));
@@ -198,6 +206,35 @@ app.get('/api/opens', c => withPixels(c, async col => {
   ]).toArray();
   return c.json(rows.map(r => ({ email: r.email, campaign: r.thread_id || r.parent_id, message: r.parent_id, ...r.open })));
 }));
+
+// ---- Replies ----
+const replyPayload = d => ({
+  id: String(d._id), parent_id: d.parent_id, thread_id: d.thread_id ?? null,
+  campaign: d.thread_id || d.parent_id, email: d.email, message: d.message, repliedAt: d.createdAt,
+});
+
+// Record a reply: who replied, what they said, and the follow-up (thread_id) it came after.
+app.post('/api/replied', async c => {
+  const { parent_id, email, message, thread_id } = await readJson(c);
+  if (typeof parent_id !== 'string' || !parent_id.trim()) return c.json({ error: 'parent_id is required' }, 400);
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) return c.json({ error: 'valid email is required' }, 400);
+  if (typeof message !== 'string' || !message.trim()) return c.json({ error: 'message is required' }, 400);
+  const now = new Date();
+  const doc = {
+    parent_id: parent_id.trim(),
+    thread_id: typeof thread_id === 'string' && thread_id.trim() ? thread_id.trim() : null,
+    email: email.trim().toLowerCase(), message, createdAt: now, updatedAt: now,
+  };
+  await withPixels(c, async col => { const r = await col.insertOne(doc); doc._id = r.insertedId; }, { collection: 'replies' });
+  return c.json(replyPayload(doc), 201);
+});
+
+// Latest replies (for the dashboard's Replied tab).
+app.get('/api/replies', c => withPixels(c, async col => {
+  const limit = Math.min(Math.max(Number(c.req.query('limit')) || 200, 1), 500);
+  const docs = await col.find().sort({ createdAt: -1 }).limit(limit).toArray();
+  return c.json(docs.map(replyPayload));
+}, { collection: 'replies' }));
 
 app.get('/api/parents/:parentId', c => withPixels(c, async col => {
   const parentId = c.req.param('parentId');

@@ -90,7 +90,7 @@
 </head>
 <body>
 <header><div class="brand">📬 Email Tracker</div>
-  <nav><a id="tab-campaigns" href="#">Campaigns</a><a id="tab-locations" href="#/locations">Locations</a></nav></header>
+  <nav><a id="tab-campaigns" href="#">Campaigns</a><a id="tab-locations" href="#/locations">Locations</a><a id="tab-replied" href="#/replied">Replied</a></nav></header>
 <main id="app"></main>
 <script>
 const $ = s => document.querySelector(s), app = $('#app');
@@ -183,9 +183,11 @@ window.onhashchange = () => { for (const k in pages) delete pages[k]; route(); }
 async function route() {
   const id = decodeURIComponent(location.hash.slice(1));
   const onLocations = id === '/locations';
+  const onReplied = id === '/replied';
   $('#tab-locations').classList.toggle('active', onLocations);
-  $('#tab-campaigns').classList.toggle('active', !onLocations);
-  try { app.innerHTML = onLocations ? await locations() : id ? await detail(id) : await list(); }
+  $('#tab-replied').classList.toggle('active', onReplied);
+  $('#tab-campaigns').classList.toggle('active', !onLocations && !onReplied);
+  try { app.innerHTML = onLocations ? await locations() : onReplied ? await replied() : id ? await detail(id) : await list(); }
   catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
 }
 const go = id => `data-go="${esc(encodeURIComponent(id))}"`;
@@ -274,6 +276,28 @@ async function locations() {
       <td><div class="place">${placeHtml(o)}</div></td>
       <td class="mono mute">${esc(o.ip || '')}</td></tr>`).join('')}
   </table></div>${pg.bar}</div>`;
+}
+
+// ---------- Replied ----------
+async function replied() {
+  const rows = await api('/api/replies?limit=500');
+  if (!rows.length) return '<div class="card empty">No replies recorded yet.<br>Send one with <span class="mono">POST /api/replied</span>.</div>';
+  const people = new Set(rows.map(r => r.email)).size;
+  const pg = paginate('replied', rows);
+  return `<div class="stats">${stat(rows.length, 'Replies')}${stat(people, 'People replied')}</div>
+  ${pg.bar}${pg.slice.map(r => `<div class="card">
+    <div class="rcpt-head">
+      <div class="avatar">${esc((r.email || '?')[0])}</div>
+      <div class="who"><b>${esc(r.email)}</b><span class="mono">${esc(fmt(r.repliedAt))} · ${esc(ago(r.repliedAt))}</span></div>
+      ${badge('Replied', 'green')}
+    </div>
+    <div class="meta">
+      <div><span>Replied to message</span><b class="mono">${esc(r.parent_id)}</b></div>
+      <div><span>After follow-up</span><b class="mono">${r.thread_id ? esc(r.thread_id) : '—'}</b></div>
+      <div><span>Campaign</span><b><a href="#${esc(encodeURIComponent(r.campaign))}">View ›</a></b></div>
+    </div>
+    <div style="white-space:pre-wrap;word-break:break-word">${esc(r.message)}</div>
+  </div>`).join('')}${rows.length > 10 ? pg.bar : ''}`;
 }
 
 route();

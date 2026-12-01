@@ -1,6 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const Pixel = require('../models/Pixel');
+const Reply = require('../models/Reply');
 
 const router = express.Router();
 
@@ -18,6 +19,11 @@ function pixelPayload(doc) {
     html: `<img src="${url}" width="1" height="1" alt="" style="display:none" />`,
   };
 }
+
+const replyPayload = d => ({
+  id: String(d._id), parent_id: d.parent_id, thread_id: d.thread_id || null,
+  campaign: d.thread_id || d.parent_id, email: d.email, message: d.message, repliedAt: d.createdAt,
+});
 
 // Step 1 (before sending): create a pixel for one email. parent_id is not known yet.
 router.post('/api/pixels', async (req, res, next) => {
@@ -121,6 +127,28 @@ router.get('/api/opens', async (req, res, next) => {
       { $project: { _id: 0, email: 1, parent_id: 1, thread_id: 1, open: '$opens' } },
     ]);
     res.json(rows.map(r => ({ email: r.email, campaign: r.thread_id || r.parent_id, message: r.parent_id, ...r.open })));
+  } catch (e) { next(e); }
+});
+
+// Record a reply: who replied, what they said, and the follow-up (thread_id) it came after.
+router.post('/api/replied', async (req, res, next) => {
+  try {
+    const { parent_id, email, message, thread_id } = req.body || {};
+    if (typeof parent_id !== 'string' || !parent_id.trim()) return res.status(400).json({ error: 'parent_id is required' });
+    if (typeof email !== 'string' || !EMAIL_RE.test(email.trim())) return res.status(400).json({ error: 'valid email is required' });
+    if (typeof message !== 'string' || !message.trim()) return res.status(400).json({ error: 'message is required' });
+    const thread = typeof thread_id === 'string' && thread_id.trim() ? thread_id.trim() : null;
+    const doc = await Reply.create({ parent_id: parent_id.trim(), thread_id: thread, email: email.trim().toLowerCase(), message });
+    res.status(201).json(replyPayload(doc));
+  } catch (e) { next(e); }
+});
+
+// Latest replies (for the dashboard's Replied tab).
+router.get('/api/replies', async (req, res, next) => {
+  try {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 500);
+    const docs = await Reply.find().sort({ createdAt: -1 }).limit(limit).lean();
+    res.json(docs.map(replyPayload));
   } catch (e) { next(e); }
 });
 

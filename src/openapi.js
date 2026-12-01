@@ -8,7 +8,7 @@ module.exports = function buildSpec(baseUrl = process.env.BASE_URL) {
       description: 'Create tracking pixels for emails and read open statistics. Opens are recorded when an email client loads the pixel image.',
     },
     servers: [{ url: baseUrl }],
-    tags: [{ name: 'Pixels' }, { name: 'Tracking' }, { name: 'Dashboard' }],
+    tags: [{ name: 'Pixels' }, { name: 'Tracking' }, { name: 'Replies' }, { name: 'Dashboard' }],
     paths: {
       '/api/pixels': {
         post: {
@@ -50,6 +50,24 @@ module.exports = function buildSpec(baseUrl = process.env.BASE_URL) {
           },
         },
       },
+      '/api/replied': {
+        post: {
+          tags: ['Replies'], summary: 'Record a reply from a recipient',
+          description: 'Stores who replied, the reply body, and the follow-up (thread_id) after which the reply came. Shown on the dashboard Replied tab. Every call stores one reply.',
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateReply' } } } },
+          responses: {
+            201: { description: 'Saved', content: { 'application/json': { schema: { $ref: '#/components/schemas/Reply' } } } },
+            400: err,
+          },
+        },
+      },
+      '/api/replies': {
+        get: {
+          tags: ['Replies'], summary: 'List recorded replies, newest first',
+          parameters: [{ name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 500, default: 200 } }],
+          responses: { 200: { description: 'OK', content: { 'application/json': { schema: { type: 'array', items: { $ref: '#/components/schemas/Reply' } } } } } },
+        },
+      },
       '/api/parents/{parentId}': {
         get: {
           tags: ['Dashboard'], summary: 'Detailed stats for one parent_id',
@@ -72,6 +90,23 @@ module.exports = function buildSpec(baseUrl = process.env.BASE_URL) {
           type: 'object', required: ['token', 'parent_id'],
           properties: { token: { type: 'string', example: '9f2c1a7e5b3d4c8a90e1f2a3b4c5d6e7' }, parent_id: { type: 'string', example: 'newsletter-nov' },
             thread_id: { type: 'string', description: 'Optional. Emails sharing a thread_id are grouped together on the dashboard.', example: '<first-message-id@gmail.com>' } },
+        },
+        CreateReply: {
+          type: 'object', required: ['parent_id', 'email', 'message'],
+          properties: {
+            parent_id: { type: 'string', example: 'newsletter-nov', description: 'The message that was replied to' },
+            email: { type: 'string', format: 'email', example: 'bob@example.com', description: 'Who replied' },
+            message: { type: 'string', example: 'Sounds good, let us talk Monday.', description: 'Reply body' },
+            thread_id: { type: 'string', description: 'Optional. The follow-up after which the reply came.', example: '<first-message-id@gmail.com>' },
+          },
+        },
+        Reply: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' }, parent_id: { type: 'string' }, thread_id: { type: 'string', nullable: true },
+            campaign: { type: 'string', description: 'thread_id if set, otherwise parent_id' },
+            email: { type: 'string' }, message: { type: 'string' }, repliedAt: { type: 'string', format: 'date-time' },
+          },
         },
         PixelResponse: {
           type: 'object',

@@ -69,6 +69,17 @@ curl -X POST http://localhost:3000/api/pixels/link -H "Content-Type: application
 ## GET /t/{token}.gif
 Public. Called by the recipient's email client. Always returns a 1x1 `image/gif` immediately (unknown tokens are ignored) and records an open (time, IP, user agent). Stores at most the last 200 opens per recipient.
 
+## POST /api/replied
+Record a reply from a recipient. Shown on the dashboard's **Replied** tab. Each call stores one reply.
+```json
+{ "parent_id": "newsletter-nov", "email": "bob@example.com",
+  "message": "Sounds good, let's talk Monday.", "thread_id": "<first-message-id@gmail.com>" }
+```
+`parent_id`, `email` and `message` are required (`400` otherwise). `thread_id` is optional: the follow-up after which the reply came. Returns `201` with `{ id, parent_id, thread_id, campaign, email, message, repliedAt }`.
+
+## GET /api/replies
+Latest replies, newest first. Optional `?limit=` (1-500, default 200). Same shape as above.
+
 ## GET /api/parents
 Campaign list, newest first (max 500). Only linked pixels (with a parent_id) are included.
 ```json
